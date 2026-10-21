@@ -1,0 +1,1 @@
+# IFJ-PROJECT-2026
