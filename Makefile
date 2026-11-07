@@ -1,7 +1,7 @@
 CC = gcc
 CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -Werror -O2
-SRC = src/common.c src/scanner.c src/ast.c src/expression.c src/parser.c src/main.c
-LIBSRC = src/common.c src/scanner.c src/ast.c src/expression.c src/parser.c
+SRC = src/common.c src/scanner.c src/ast.c src/expression.c src/parser.c src/bst.c src/symtable.c src/semantic.c src/main.c
+LIBSRC = src/common.c src/scanner.c src/ast.c src/expression.c src/parser.c src/bst.c src/symtable.c src/semantic.c
 
 all: ifj26
 
