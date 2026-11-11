@@ -8,6 +8,14 @@ all: ifj26
 ifj26: $(SRC) src/utils.h
 	$(CC) $(CFLAGS) $(SRC) -o $@
 
+run: ifj26
+	./ifj26 < examples/simple_print.scala > output.code
+	./ic26int-windows-x86_64.exe output.code
+
+pack:
+	rm -f ifj26-source.zip
+	zip -r ifj26-source.zip src Makefile README.md LICENSE examples
+	
 clean:
 	rm -f ifj26 ifj26.exe
 

@@ -288,6 +288,7 @@ static BlockResult analyze_statement(Semantic *s, Node *node) {
       semantic_error(s, 7, node, "cannot assign to an immutable variable");
       break;
     }
+    node->type = target->type;
     Type actual = analyze_value(s, node->left);
     if (!s->ctx->error && !compatible(target->type, actual))
       semantic_error(s, 6, node, "assigned value has an incompatible type");
