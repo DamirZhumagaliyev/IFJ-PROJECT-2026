@@ -3,6 +3,7 @@
 
 #include "utils.h"
 #include "semantic.h"
+#include "generator.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,8 +78,11 @@ int main(int argc, char **argv) {
       root = parse_program(&ctx, &tokens);
       if (root && dump_ast)
         ast_print(root, stdout);
-      else if (root && semantic)
-        semantic_analyze(&ctx, root);
+      else if (root && semantic_analyze(&ctx, root))
+      {
+        if(!semantic)
+          generate_program(&ctx, root, stdout);
+      }
     }
   }
   if (!ctx.error && ferror(stdout))
