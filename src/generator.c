@@ -458,33 +458,46 @@ static bool gen_statement(Context *ctx, const Node *statement, FILE *out, unsign
         if (fprintf(out, "POPS LF@var_%zu\n", statement->declaration->variable_id) < 0) return false;
         return true;
     }
-    // support standolone expressions as statements
-    if (statement->kind != N_EXPR_STMT || statement->left == NULL) 
+    // Handle return statements
+    if (statement->kind == N_RETURN)
     {
-        fail(ctx, 99, statement->token.line, statement->token.column,
-            "statement is not supported yet");
-        return false;
-    }
-    const Node *value = statement->left;
-    bool is_print = value->kind == N_CALL &&
-                    value->token.length == 5 &&
-                    memcmp(value->token.text, "print", 5) == 0;
-    if (!is_print) 
-    {
-        if (!gen_expr(ctx, value, out))                     return false;
-        if (fputs("POPS GF@builtin_value\n", out) == EOF)   return false;
+        const Node *function = statement->declaration;
+
+        if (function == NULL)
+        {
+            fail(ctx, 99, statement->token.line, statement->token.column,
+                "return has no function");              return false;
+        }
+
+        if (statement->left != NULL)
+        {
+            if (!gen_expr(ctx, statement->left, out))   return false;
+
+            if (statement->type == TYPE_DOUBLE && statement->left->type == TYPE_INT)
+                {if (fputs("INT2FLOATS\n", out) == EOF) return false;}
+            if (statement->type == TYPE_UNIT)
+            {
+                if (fputs(  "POPS GF@builtin_value\n"
+                            "PUSHS nil@nil\n", 
+                            out) == EOF)                return false;
+            }
+        }
+        else
+            {if (fputs("PUSHS nil@nil\n", out) == EOF)                      return false;}
+        if (fprintf(out, "JUMP $return_%s\n", function->token.text) < 0)    return false;
+
         return true;
     }
-    const Node *call = value;
-    const Node *arg = call->children->node;
-    if (!gen_expr(ctx, arg, out)) return false;
-    if (fputs(      "POPS GF@print_arg\n", out) == EOF)     return false;
-    if (arg->type == TYPE_UNIT)
-        {if (fputs( "WRITE string@()\n", out) == EOF)       return false;}
-    else
-        {if (fputs( "WRITE GF@print_arg\n", out) == EOF)    return false;}
+    // support standolone expressions as statements
+    if (statement->kind == N_EXPR_STMT && statement->left != NULL)
+    {
+        if (!gen_expr(ctx, statement->left, out))                           return false;
+        if (fputs("POPS GF@builtin_value\n", out) == EOF)                   return false;
+        return true;
+    }
 
-    return true;
+    fail(ctx, 99, statement->token.line, statement->token.column,
+        "statement is not supported yet");                                  return false;
 }
 static bool gen_block(Context *ctx, const Node *block, FILE *out, unsigned *next_label)
 {
@@ -554,7 +567,7 @@ static bool gen_function(Context *ctx, const Node *function, FILE *out, unsigned
                     "PUSHS nil@nil\n", 
                     out) == EOF)                                        return false;
     }
-
+    if (fprintf(out, "LABEL $return_%s\n", function->token.text) < 0)   return false;
     if (fputs("POPFRAME\nRETURN\n", out) == EOF)                        return false;
     return true;
 }
@@ -597,19 +610,21 @@ bool generate_program(Context *ctx, Node *root, FILE *out)
     if (fputs(  "CREATEFRAME\n"
                 "PUSHFRAME\n", 
                 out) == EOF)                                    return false;
-    if (body->kind == N_BLOCK) {
+    if (body->kind == N_BLOCK) 
+    {
         if (!gen_declarations(ctx, body, out))                  return false;
         if (!gen_block(ctx, body, out, &next_label))            return false;
-    } else {
-        if (!gen_expr(ctx, body, out)) return false;
+    } 
+    else 
+    {
+        if (!gen_expr(ctx, body, out))                          return false;
         if (fputs("POPS GF@builtin_value\n", out) == EOF)       return false;
     }
 
+    if (fprintf(out, "LABEL $return_%s\n", function->token.text) < 0)   return false;
+    if (fputs("POPFRAME\nEXIT int@0\n", out) == EOF)                    return false;
     // Handle built-in function for reading a line from input
-    if (fputs(  "POPFRAME\n"
-                "EXIT int@0\n"
-                "\n"
-                "LABEL $builtin_readLine\n"
+    if (fputs(  "LABEL $builtin_readLine\n"
                 "READ GF@builtin_value string\n"
                 "JUMPIFNEQ $builtin_readLine_done GF@builtin_value nil@nil\n"
                 "MOVE GF@builtin_value string@\n"
