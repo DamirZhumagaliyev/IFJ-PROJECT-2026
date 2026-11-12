@@ -72,3 +72,11 @@ def helper(): Int = 123
     print("same word\n")
   else
     print("different word\n")
+  val unit: Unit = ()
+  print(unit)
+  print(" ")
+  print(())
+  print("\n")
+  val result6 = print("A")
+  print(result6)
+  print("\n")

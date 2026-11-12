@@ -2,6 +2,7 @@
 // Login:   xdvora4d
 
 #include <stdlib.h>
+#include <string.h>
 #include "generator.h"
 #include "utils.h"
 
@@ -35,7 +36,16 @@ static bool gen_expr(Context *ctx, const Node *expr, FILE *out)
     // Handle integer literals
     if (expr->kind == N_INTEGER) 
     {
-        return fprintf(out, "PUSHS int@%s\n", expr->token.text) >= 0;
+        if (fputs("PUSHS int@", out) == EOF)        return false;
+
+        // Write the integer value to the output, ignoring underscores
+        for (size_t i = 0; i < expr->token.length; i++) 
+        {
+            char c = expr->token.text[i];
+            if (c != '_' && fputc(c, out) == EOF)   return false;
+        }
+        if (fputc('\n', out) == EOF) return false;
+        return true;
     }
     // Handle unary minus for integer and double types
     if (expr->kind == N_UNARY && expr->token.kind == T_MINUS) 
@@ -211,7 +221,148 @@ static bool gen_expr(Context *ctx, const Node *expr, FILE *out)
         if (fputs(instruction, out) == EOF)             return false;
         return true;
     }
+    // support unit values
+    if (expr->kind == N_UNIT) 
+    {
+        if (fputs("PUSHS nil@nil\n", out) == EOF) return false;
+        return true;
+    }
+    //support comparisons of unit values
+    if (expr->kind == N_BINARY &&
+        expr->left->type == TYPE_UNIT &&
+        expr->right->type == TYPE_UNIT &&
+        (expr->token.kind == T_EQ || expr->token.kind == T_NE)) 
+    {
+        if (!gen_expr(ctx, expr->left, out))  return false;
+        if (!gen_expr(ctx, expr->right, out)) return false;
+        if (fputs("EQS\n", out) == EOF)       return false;
+        if (expr->token.kind == T_NE)
+            {if (fputs("NOTS\n", out) == EOF) return false;}
+        return true;
+    }
+    // handle printing unit values
+    if (expr->kind == N_CALL &&
+        expr->token.length == 5 &&
+        memcmp(expr->token.text, "print", 5) == 0) 
+    {
+        const Node *arg = expr->children->node;
+        if (!gen_expr(ctx, arg, out))                           return false;
+        if (fputs("POPS GF@print_arg\n", out) == EOF)           return false;
+        if (arg->type == TYPE_UNIT)
+            {if (fputs("WRITE string@()\n", out) == EOF)        return false;}
+        else
+            {if (fputs("WRITE GF@print_arg\n", out) == EOF)     return false;}
+        if (fputs("PUSHS nil@nil\n", out) == EOF)               return false;
+        return true;
+    }
+    // Handle function calls
+    // ------------------------------------------------------------------------------------------------
+    // call built-in function for string length
+    if (expr->kind == N_CALL &&
+        expr->token.length == 9 &&
+        memcmp(expr->token.text, "strLength", 9) == 0) 
+    {
+        const Node *arg = expr->children->node;
+        if (!gen_expr(ctx, arg, out))                           return false;
+        if (fputs(  "POPS GF@builtin_value\n"
+                    "STRLEN GF@builtin_value GF@builtin_value\n"
+                    "PUSHS GF@builtin_value\n", out) == EOF)    return false;
+        return true;
+    }
+    // Handle built-in function calls for converting double to int
+    if (expr->kind == N_CALL &&
+        expr->token.length == 5 &&
+        memcmp(expr->token.text, "toInt", 5) == 0) 
+    {
+        const Node *arg = expr->children->node;
+        if (!gen_expr(ctx, arg, out))           return false;
+        if (fputs("FLOAT2INTS\n", out) == EOF)  return false;
+        return true;
+    }
+    // converts ASCII code to character
+    if (expr->kind == N_CALL &&
+        expr->token.length == 3 &&
+        memcmp(expr->token.text, "chr", 3) == 0) {
+
+        const Node *arg = expr->children->node;
+        if (!gen_expr(ctx, arg, out)) return false;
+        if (fputs("INT2CHARS\n", out) == EOF) return false;
+        return true;
+    }
+    // converts value to string representation
+    if (expr->kind == N_CALL &&
+        expr->token.length == 5 &&
+        memcmp(expr->token.text, "toStr", 5) == 0) {
+
+        const Node *arg = expr->children->node;
+        const char *instruction;
+        switch (arg->type) 
+        {
+            case TYPE_INT:      instruction =   "INT2STRS\n";               break;
+            case TYPE_DOUBLE:   instruction =   "FLOAT2STRS\n";             break;
+            case TYPE_STRING:   instruction =   "";                         break;
+            case TYPE_UNIT:     instruction =   "POPS GF@builtin_value\n"
+                                                "PUSHS string@()\n";
+                                                                            break;
+            default:    fail(ctx, 99, arg->token.line, arg->token.column,
+                            "toStr argument type is not supported");        return false;
+        }
+
+        if (!gen_expr(ctx, arg, out))       return false;
+        if (fputs(instruction, out) == EOF) return false;
+        return true;
+    }
+    // readLine()
+    if (expr->kind == N_CALL &&
+        expr->token.length == 8 &&
+        memcmp(expr->token.text, "readLine", 8) == 0) 
+    {
+        if (fputs("CALL $builtin_readLine\n", out) == EOF)      return false;
+        return true;
+    }
+    // readInt()
+    if (expr->kind == N_CALL &&
+        expr->token.length == 7 &&
+        memcmp(expr->token.text, "readInt", 7) == 0) {
+
+        if (fputs("CALL $builtin_readInt\n", out) == EOF)       return false;
+        return true;
+    }
+    // readDouble()
+    if (expr->kind == N_CALL &&
+        expr->token.length == 10 &&
+        memcmp(expr->token.text, "readDouble", 10) == 0) 
+    {
+        if (fputs("CALL $builtin_readDouble\n", out) == EOF)    return false;
+        return true;
+    }
+    // ord(text, index)
+    if (expr->kind == N_CALL &&
+        expr->token.length == 3 &&
+        memcmp(expr->token.text, "ord", 3) == 0) 
+    {
+        const Node *text = expr->children->node;
+        const Node *index = expr->children->next->node;
+
+        if (!gen_expr(ctx, text, out))                          return false;
+        if (!gen_expr(ctx, index, out))                         return false;
+        if (fputs("CALL $builtin_ord\n", out) == EOF)           return false;
+        return true;
+    }
+    // subStr(text, index, end)
+    if (expr->kind == N_CALL &&
+        expr->token.length == 6 &&
+        memcmp(expr->token.text, "subStr", 6) == 0) 
+    {
+        const NodeList *args = expr->children;
+        if (!gen_expr(ctx, args->node, out))                    return false;
+        if (!gen_expr(ctx, args->next->node, out))              return false;
+        if (!gen_expr(ctx, args->next->next->node, out))        return false;
+        if (fputs("CALL $builtin_subStr\n", out) == EOF)        return false;
+        return true;
+    }
     
+
     fail(ctx, 99, expr->token.line, expr->token.column,
          "expression is not supported yet");
     return false;
@@ -250,6 +401,7 @@ static bool gen_statement(Context *ctx, const Node *statement, FILE *out, unsign
 
         return true;
     }
+    /// Handle variable declarations and assignments
     if (statement->kind == N_VARIABLE) 
     {
         if (!gen_expr(ctx, statement->left, out))                           return false;
@@ -260,6 +412,7 @@ static bool gen_statement(Context *ctx, const Node *statement, FILE *out, unsign
         if (fprintf(out, "POPS GF@var_%s\n", statement->token.text) < 0)    return false;
         return true;
     }
+    // Handle assignments
     if (statement->kind == N_ASSIGN) 
     {
         if (!gen_expr(ctx, statement->left, out)) return false;
@@ -270,12 +423,32 @@ static bool gen_statement(Context *ctx, const Node *statement, FILE *out, unsign
         if (fprintf(out, "POPS GF@var_%s\n", statement->token.text) < 0)    return false;
         return true;
     }
-    const Node *call = statement->left;
+    // support standolone expressions as statements
+    if (statement->kind != N_EXPR_STMT || statement->left == NULL) 
+    {
+        fail(ctx, 99, statement->token.line, statement->token.column,
+            "statement is not supported yet");
+        return false;
+    }
+    const Node *value = statement->left;
+    bool is_print = value->kind == N_CALL &&
+                    value->token.length == 5 &&
+                    memcmp(value->token.text, "print", 5) == 0;
+    if (!is_print) 
+    {
+        if (!gen_expr(ctx, value, out))                     return false;
+        if (fputs("POPS GF@builtin_value\n", out) == EOF)   return false;
+        return true;
+    }
+    const Node *call = value;
     const Node *arg = call->children->node;
     if (!gen_expr(ctx, arg, out)) return false;
-    if (fputs(  "POPS GF@print_arg\n"
-                "WRITE GF@print_arg\n",
-                out) == EOF) return false;
+    if (fputs(      "POPS GF@print_arg\n", out) == EOF)     return false;
+    if (arg->type == TYPE_UNIT)
+        {if (fputs( "WRITE string@()\n", out) == EOF)       return false;}
+    else
+        {if (fputs( "WRITE GF@print_arg\n", out) == EOF)    return false;}
+
     return true;
 }
 static bool gen_block(Context *ctx, const Node *block, FILE *out, unsigned *next_label)
@@ -312,19 +485,123 @@ bool generate_program(Context *ctx, Node *root, FILE *out)
         return false;
     }
 
-    const Node *block = function->left;
+    const Node *body = function->left;
 
     if (fputs(".IFJcode26\nDEFVAR GF@print_arg\n", out) == EOF) return false;
     if (fputs(  "DEFVAR GF@compare_left\n"
-                "DEFVAR GF@compare_right\n", out) == EOF)       return false;  //temporary variables for comparison operations
-
+                "DEFVAR GF@compare_right\n", out) == EOF)       return false; //temporary variables for comparison operations
+    if (fputs("DEFVAR GF@builtin_check\n", out) == EOF)         return false; //temporary variable for built-in function argument type checking
+    if (fputs("DEFVAR GF@builtin_value\n", out) == EOF)         return false; //temporary variable for built-in function return values
     if (fputs(  "DEFVAR GF@concat_left\n"
                 "DEFVAR GF@concat_right\n",
-                out) == EOF) return false; //temporary variables for string concatenation
+                out) == EOF)                                    return false; //temporary variables for string concatenation
+    if (fputs("DEFVAR GF@builtin_text\n"
+          "DEFVAR GF@builtin_index\n"
+          "DEFVAR GF@builtin_length\n", out) == EOF)            return false; //temporary variables for built-in function ord()
+    if (fputs("DEFVAR GF@builtin_end\n"
+          "DEFVAR GF@builtin_character\n", out) == EOF)         return false; //temporary variables for built-in function subStr()
     unsigned next_label = 0;
-    if (!gen_declarations(ctx, block, out))                     return false; //temporary variable declarations
-    if (!gen_block(ctx, block, out, &next_label))               return false;
+    if (!gen_declarations(ctx, body, out))                      return false; //temporary variable declarations
+    if (!gen_block(ctx, body, out, &next_label))                return false;
 
-    if (fputs("EXIT int@0\n", out) != EOF)                      return true;
-    return false;
+    // Handle built-in function for reading a line from input
+    if (fputs(  "EXIT int@0\n"
+                "\n"
+                "LABEL $builtin_readLine\n"
+                "READ GF@builtin_value string\n"
+                "JUMPIFNEQ $builtin_readLine_done GF@builtin_value nil@nil\n"
+                "MOVE GF@builtin_value string@\n"
+                "LABEL $builtin_readLine_done\n"
+                "PUSHS GF@builtin_value\n"
+                "RETURN\n", 
+                out) == EOF)                                    return false;
+    // Handle built-in function for reading an integer from input
+    if (fputs(  "LABEL $builtin_readInt\n"
+                "READ GF@builtin_value int\n"
+                "JUMPIFEQ $builtin_readInt_invalid GF@builtin_value nil@nil\n"
+
+                "LT GF@builtin_check GF@builtin_value int@-2147483648\n"
+                "JUMPIFEQ $builtin_readInt_invalid GF@builtin_check bool@true\n"
+
+                "GT GF@builtin_check GF@builtin_value int@2147483647\n"
+                "JUMPIFEQ $builtin_readInt_invalid GF@builtin_check bool@true\n"
+
+                "JUMP $builtin_readInt_done\n"
+                "LABEL $builtin_readInt_invalid\n"
+                "MOVE GF@builtin_value int@0\n"
+
+                "LABEL $builtin_readInt_done\n"
+                "PUSHS GF@builtin_value\n"
+                "RETURN\n",
+                out) == EOF)                                    return false;
+    // Handle built-in function for reading a double from input
+    if (fputs(  "LABEL $builtin_readDouble\n"
+                "READ GF@builtin_value float\n"
+                "JUMPIFNEQ $builtin_readDouble_done GF@builtin_value nil@nil\n"
+                "MOVE GF@builtin_value float@0x0p+0\n"
+                "LABEL $builtin_readDouble_done\n"
+                "PUSHS GF@builtin_value\n"
+                "RETURN\n", 
+                out) == EOF)                                    return false;
+    // Handle built-in function for ord(text, index)
+    if (fputs(  "LABEL $builtin_ord\n"
+                "POPS GF@builtin_index\n"
+                "POPS GF@builtin_text\n"
+
+                "LT GF@builtin_check GF@builtin_index int@0\n"
+                "JUMPIFEQ $builtin_ord_invalid GF@builtin_check bool@true\n"
+
+                "STRLEN GF@builtin_length GF@builtin_text\n"
+                "LT GF@builtin_check GF@builtin_index GF@builtin_length\n"
+                "JUMPIFEQ $builtin_ord_invalid GF@builtin_check bool@false\n"
+
+                "STRI2INT GF@builtin_value GF@builtin_text GF@builtin_index\n"
+                "JUMP $builtin_ord_done\n"
+
+                "LABEL $builtin_ord_invalid\n"
+                "MOVE GF@builtin_value int@-1\n"
+
+                "LABEL $builtin_ord_done\n"
+                "PUSHS GF@builtin_value\n"
+                "RETURN\n", 
+                out) == EOF)                                    return false;
+    // Handle built-in function for substring extraction
+    if (fputs(  "LABEL $builtin_subStr\n"
+                "POPS GF@builtin_end\n"
+                "POPS GF@builtin_index\n"
+                "POPS GF@builtin_text\n"
+                "STRLEN GF@builtin_length GF@builtin_text\n"
+
+                "LT GF@builtin_check GF@builtin_index int@0\n"
+                "JUMPIFEQ $builtin_subStr_invalid GF@builtin_check bool@true\n"
+
+                "LT GF@builtin_check GF@builtin_end int@0\n"
+                "JUMPIFEQ $builtin_subStr_invalid GF@builtin_check bool@true\n"
+
+                "GT GF@builtin_check GF@builtin_index GF@builtin_end\n"
+                "JUMPIFEQ $builtin_subStr_invalid GF@builtin_check bool@true\n"
+
+                "LT GF@builtin_check GF@builtin_index GF@builtin_length\n"
+                "JUMPIFEQ $builtin_subStr_invalid GF@builtin_check bool@false\n"
+
+                "GT GF@builtin_check GF@builtin_end GF@builtin_length\n"
+                "JUMPIFEQ $builtin_subStr_invalid GF@builtin_check bool@true\n"
+
+                "MOVE GF@builtin_value string@\n"
+                "LABEL $builtin_subStr_loop\n"
+                "JUMPIFEQ $builtin_subStr_done GF@builtin_index GF@builtin_end\n"
+                "GETCHAR GF@builtin_character GF@builtin_text GF@builtin_index\n"
+                "CONCAT GF@builtin_value GF@builtin_value GF@builtin_character\n"
+                "ADD GF@builtin_index GF@builtin_index int@1\n"
+                "JUMP $builtin_subStr_loop\n"
+
+                "LABEL $builtin_subStr_done\n"
+                "PUSHS GF@builtin_value\n"
+                "RETURN\n"
+
+                "LABEL $builtin_subStr_invalid\n"
+                "EXIT int@40\n", 
+                out) == EOF)                                    return false;
+
+    return true;
 }

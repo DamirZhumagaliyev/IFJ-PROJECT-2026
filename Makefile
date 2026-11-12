@@ -15,8 +15,10 @@ run: ifj26
 pack:
 	rm -f ifj26-source.zip
 	zip -r ifj26-source.zip src Makefile README.md LICENSE examples
-	
+
 clean:
 	rm -f ifj26 ifj26.exe
 
 .PHONY: all test clean
+
+include tests/tests.mk
