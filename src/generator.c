@@ -13,10 +13,8 @@ static bool gen_declarations(Context *ctx, const Node *block, FILE *out)
     for (const NodeList *item = block->children; item != NULL; item = item->next) 
     {
         const Node *statement = item->node;
-        if (statement->kind == N_VARIABLE) 
-        {
-            if (fprintf(out, "DEFVAR GF@var_%s\n", statement->token.text) < 0) return false;
-        }
+        if (statement->kind == N_VARIABLE)
+            {if (fprintf(out, "DEFVAR LF@var_%zu\n", statement->variable_id) < 0) return false;}
 
         if (statement->kind == N_IF) 
         {
@@ -78,7 +76,12 @@ static bool gen_expr(Context *ctx, const Node *expr, FILE *out)
     // Handle variable references
     if (expr->kind == N_NAME) 
     {
-        if (fprintf(out, "PUSHS GF@var_%s\n", expr->token.text) < 0) return false;
+        if (expr->declaration == NULL) 
+        {
+            fail(ctx, 99, expr->token.line, expr->token.column,
+                "variable declaration is missing");                                 return false;
+        }
+        if (fprintf(out, "PUSHS LF@var_%zu\n", expr->declaration->variable_id) < 0) return false;
         return true;
     }
     // Handle binary operations for integer types
@@ -255,6 +258,32 @@ static bool gen_expr(Context *ctx, const Node *expr, FILE *out)
         if (fputs("PUSHS nil@nil\n", out) == EOF)               return false;
         return true;
     }
+    // Handle function calls for user-defined functions
+    if (expr->kind == N_CALL && expr->declaration != NULL) 
+    {
+        const Node *function = expr->declaration;
+        const NodeList *parameter = function->children;
+        size_t count = 0;
+        // Generate code for each argument and check for type conversions
+        for (const NodeList *arg = expr->children; arg != NULL; arg = arg->next, parameter = parameter->next) 
+        {
+            if (!gen_expr(ctx, arg->node, out))                         return false;
+            if (parameter->node->type == TYPE_DOUBLE && arg->node->type == TYPE_INT) 
+                {if (fputs("INT2FLOATS\n", out) == EOF)                 return false;}
+            count++;
+        }
+
+        if (fputs("CREATEFRAME\n", out) == EOF)                         return false;
+        // Push arguments onto the stack in reverse order
+        for (size_t i = count; i > 0; i--) 
+        {
+            if (fprintf(out,    "DEFVAR TF@arg_%zu\n"
+                                "POPS TF@arg_%zu\n",
+                                i - 1, i - 1) < 0)                      return false;
+        }
+        if (fprintf(out, "CALL $fn_%s\n", function->token.text) < 0)    return false;
+        return true;
+    }
     // Handle function calls
     // ------------------------------------------------------------------------------------------------
     // call built-in function for string length
@@ -404,23 +433,29 @@ static bool gen_statement(Context *ctx, const Node *statement, FILE *out, unsign
     /// Handle variable declarations and assignments
     if (statement->kind == N_VARIABLE) 
     {
-        if (!gen_expr(ctx, statement->left, out))                           return false;
+        if (!gen_expr(ctx, statement->left, out))                                       return false;
 
         if (statement->type == TYPE_DOUBLE && statement->left->type == TYPE_INT) 
-            {if (fputs("INT2FLOATS\n", out) == EOF)                          return false;}
+            {if (fputs("INT2FLOATS\n", out) == EOF)                                     return false;}
 
-        if (fprintf(out, "POPS GF@var_%s\n", statement->token.text) < 0)    return false;
+        if (fprintf(out, "POPS LF@var_%zu\n", statement->variable_id) < 0)              return false;
         return true;
     }
     // Handle assignments
     if (statement->kind == N_ASSIGN) 
     {
-        if (!gen_expr(ctx, statement->left, out)) return false;
+        if (!gen_expr(ctx, statement->left, out))                                       return false;
 
         if (statement->type == TYPE_DOUBLE && statement->left->type == TYPE_INT)
-            {if (fputs("INT2FLOATS\n", out) == EOF)                         return false;}
+            {if (fputs("INT2FLOATS\n", out) == EOF)                                     return false;}
 
-        if (fprintf(out, "POPS GF@var_%s\n", statement->token.text) < 0)    return false;
+        if (statement->declaration == NULL) 
+        {
+            fail(ctx, 99, statement->token.line, statement->token.column,
+                "assignment declaration is missing");                                   return false;
+        }
+
+        if (fprintf(out, "POPS LF@var_%zu\n", statement->declaration->variable_id) < 0) return false;
         return true;
     }
     // support standolone expressions as statements
@@ -466,6 +501,63 @@ static bool gen_block(Context *ctx, const Node *block, FILE *out, unsigned *next
 
     return true;
 }
+static bool gen_function(Context *ctx, const Node *function, FILE *out, unsigned *next_label)
+{
+    const Node *body = function->left;
+    Type result_type = TYPE_UNIT;
+    if (fprintf(out, "LABEL $fn_%s\n", function->token.text) < 0)   return false;
+    if (fputs("PUSHFRAME\n", out) == EOF)                           return false;
+
+    size_t index = 0;
+    // Generate code for function parameters and assign them to local variables
+    for (const NodeList *parameter = function->children; parameter != NULL; parameter = parameter->next, index++)
+    {
+        if (fprintf(out,    "DEFVAR LF@var_%zu\n"
+                            "MOVE LF@var_%zu LF@arg_%zu\n",
+                            parameter->node->variable_id,
+                            parameter->node->variable_id,
+                            index) < 0)                             return false;
+    }
+    if (body->kind == N_BLOCK) 
+    {
+        if (!gen_declarations(ctx, body, out)) return false;
+        bool has_result = false;
+
+        // Generate code for each statement in the block
+        for (const NodeList *item = body->children; item != NULL; item = item->next)
+        {
+            const Node *statement = item->node;
+
+            if (item->next == NULL && statement->kind == N_EXPR_STMT)
+            {
+                if (!gen_expr(ctx, statement->left, out))               return false;
+                result_type = statement->left->type;
+                has_result = true;
+            }
+            else
+                {if (!gen_statement(ctx, statement, out, next_label))   return false;}
+        }
+        if (!has_result)
+            {if (fputs("PUSHS nil@nil\n", out) == EOF)                  return false;}
+    }
+    else 
+    {
+        if (!gen_expr(ctx, body, out))                                  return false;
+        result_type = body->type;
+    }
+
+    if (function->type == TYPE_DOUBLE && result_type == TYPE_INT)
+        {if (fputs("INT2FLOATS\n", out) == EOF)                         return false;}
+    if (function->type == TYPE_UNIT)
+    {
+        if (fputs(  "POPS GF@builtin_value\n"
+                    "PUSHS nil@nil\n", 
+                    out) == EOF)                                        return false;
+    }
+
+    if (fputs("POPFRAME\nRETURN\n", out) == EOF)                        return false;
+    return true;
+}
 bool generate_program(Context *ctx, Node *root, FILE *out)
 {  
     // Find the entry function
@@ -485,8 +577,7 @@ bool generate_program(Context *ctx, Node *root, FILE *out)
         return false;
     }
 
-    const Node *body = function->left;
-
+    
     if (fputs(".IFJcode26\nDEFVAR GF@print_arg\n", out) == EOF) return false;
     if (fputs(  "DEFVAR GF@compare_left\n"
                 "DEFVAR GF@compare_right\n", out) == EOF)       return false; //temporary variables for comparison operations
@@ -501,11 +592,22 @@ bool generate_program(Context *ctx, Node *root, FILE *out)
     if (fputs("DEFVAR GF@builtin_end\n"
           "DEFVAR GF@builtin_character\n", out) == EOF)         return false; //temporary variables for built-in function subStr()
     unsigned next_label = 0;
-    if (!gen_declarations(ctx, body, out))                      return false; //temporary variable declarations
-    if (!gen_block(ctx, body, out, &next_label))                return false;
+    const Node *body = function->left;
+    
+    if (fputs(  "CREATEFRAME\n"
+                "PUSHFRAME\n", 
+                out) == EOF)                                    return false;
+    if (body->kind == N_BLOCK) {
+        if (!gen_declarations(ctx, body, out))                  return false;
+        if (!gen_block(ctx, body, out, &next_label))            return false;
+    } else {
+        if (!gen_expr(ctx, body, out)) return false;
+        if (fputs("POPS GF@builtin_value\n", out) == EOF)       return false;
+    }
 
     // Handle built-in function for reading a line from input
-    if (fputs(  "EXIT int@0\n"
+    if (fputs(  "POPFRAME\n"
+                "EXIT int@0\n"
                 "\n"
                 "LABEL $builtin_readLine\n"
                 "READ GF@builtin_value string\n"
@@ -602,6 +704,11 @@ bool generate_program(Context *ctx, Node *root, FILE *out)
                 "LABEL $builtin_subStr_invalid\n"
                 "EXIT int@40\n", 
                 out) == EOF)                                    return false;
+    for (const NodeList *item = root->children; item != NULL; item = item->next) 
+    {
+        if (!item->node->flag)
+            {if (!gen_function(ctx, item->node, out, &next_label)) return false;}
+    }
 
     return true;
 }

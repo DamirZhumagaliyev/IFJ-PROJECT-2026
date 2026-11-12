@@ -245,7 +245,7 @@ static Type infer(Context *ctx, Node *n, ResolveType resolve, void *user) {
     case N_UNIT:
         return TYPE_UNIT;
     case N_NAME:
-        a = resolve ? resolve(user, n->token.text, n->token.length) : TYPE_UNKNOWN;
+        a = resolve ? resolve(user, n) : TYPE_UNKNOWN;
         if (a == TYPE_UNKNOWN)
             fail(ctx, 3, n->token.line, n->token.column, "undefined variable");
         return a;

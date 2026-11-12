@@ -125,6 +125,8 @@ struct Node {
     bool flag;
     Node *left, *right, *third;
     NodeList *children, *last;
+    size_t variable_id;
+    Node *declaration;
 };
 
 Node *node_new(Context *ctx, NodeKind kind, Token token);
@@ -148,7 +150,7 @@ Node *parse_expression(Parser *p);
 Node *parse_value(Parser *p);
 Node *parse_term(Parser *p);
 
-typedef Type (*ResolveType)(void *user, const char *name, size_t length);
+typedef Type (*ResolveType)(void *user, Node *node);
 Type expression_type(Context *ctx, Node *expression, ResolveType resolve,
                      void *user, bool condition);
 

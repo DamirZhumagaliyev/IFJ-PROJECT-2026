@@ -12,6 +12,7 @@ typedef struct {
   SymbolTable *variables;
   Symbol *current_function;
   bool saw_return;
+  size_t next_variable_id;
 } Semantic;
 
 typedef struct {
@@ -32,11 +33,19 @@ static void semantic_error(Semantic *s, int code, Node *node,
   fail(s->ctx, code, node->token.line, node->token.column, message);
 }
 
-static Type resolve_variable(void *user, const char *name, size_t length) {
-  Semantic *s = user;
-  Symbol *symbol = symtable_find(s->variables, name, length);
-  return symbol && symbol->kind == SYMBOL_VARIABLE ? symbol->type
-                                                   : TYPE_UNKNOWN;
+static Type resolve_variable(void *user, Node *node)
+{
+    Semantic *s = user;
+    Symbol *symbol = symtable_find(s->variables,
+                                   node->token.text,
+                                   node->token.length);
+
+    if (symbol == NULL || symbol->kind != SYMBOL_VARIABLE) {
+        return TYPE_UNKNOWN;
+    }
+
+    node->declaration = symbol->declaration;
+    return symbol->type;
 }
 
 static Type analyze_value(Semantic *s, Node *node);
@@ -105,6 +114,8 @@ static bool register_functions(Semantic *s, Node *program) {
     Symbol *symbol = make_symbol(s, SYMBOL_FUNCTION, declaration->type);
     if (!symbol)
       return false;
+    declaration->variable_id = s->next_variable_id;
+    s->next_variable_id++;
     symbol->declaration = declaration;
     symbol->is_main = declaration->flag;
     symbol->has_explicit_type = declaration->type != TYPE_UNKNOWN;
@@ -180,6 +191,7 @@ static Type analyze_call(Semantic *s, Node *call) {
       semantic_error(s, 5, arg->node,
                      "function argument has an incompatible type");
   }
+  call->declaration = function->declaration;
   call->type = function->type;
   return s->ctx->error ? TYPE_UNKNOWN : call->type;
 }
@@ -205,6 +217,8 @@ static bool add_variable(Semantic *s, SymbolTable *scope, Node *declaration,
     return false;
   symbol->mutable = mutable;
   symbol->parameter = parameter;
+  declaration->variable_id = s->next_variable_id;
+  s->next_variable_id++;
   symbol->declaration = declaration;
   return symtable_insert(s->ctx, scope, declaration->token.text,
                          declaration->token.length, symbol);
@@ -289,6 +303,7 @@ static BlockResult analyze_statement(Semantic *s, Node *node) {
       break;
     }
     node->type = target->type;
+    node->declaration = target->declaration;
     Type actual = analyze_value(s, node->left);
     if (!s->ctx->error && !compatible(target->type, actual))
       semantic_error(s, 6, node, "assigned value has an incompatible type");
