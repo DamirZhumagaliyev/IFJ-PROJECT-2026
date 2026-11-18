@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -e
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$DIR/.."
+SRC="$ROOT/src"
+UNIT="$DIR/unittests"
+CC="${CC:-gcc}"
+CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -I$SRC"
+
+echo "Running unit tests..."
+
+$CC $CFLAGS "$UNIT/test_common.c" "$SRC/common.c" -o "$DIR/test_common"
+"$DIR/test_common"
+rm -f "$DIR/test_common"
+
+$CC $CFLAGS "$UNIT/test_bst.c" "$SRC/bst.c" "$SRC/common.c" -o "$DIR/test_bst"
+"$DIR/test_bst"
+rm -f "$DIR/test_bst"
+
+$CC $CFLAGS "$UNIT/test_symtable.c" "$SRC/symtable.c" "$SRC/bst.c" "$SRC/common.c" -o "$DIR/test_symtable"
+"$DIR/test_symtable"
+rm -f "$DIR/test_symtable"
+
+$CC $CFLAGS "$UNIT/test_scanner.c" "$SRC/scanner.c" "$SRC/common.c" -o "$DIR/test_scanner"
+"$DIR/test_scanner"
+rm -f "$DIR/test_scanner"
+
+$CC $CFLAGS "$UNIT/test_ast.c" "$SRC/ast.c" "$SRC/common.c" -o "$DIR/test_ast"
+"$DIR/test_ast"
+rm -f "$DIR/test_ast"
+
+
+
+echo "All tests passed."
