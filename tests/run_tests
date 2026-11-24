@@ -30,6 +30,4 @@ $CC $CFLAGS "$UNIT/test_ast.c" "$SRC/ast.c" "$SRC/common.c" -o "$DIR/test_ast"
 "$DIR/test_ast"
 rm -f "$DIR/test_ast"
 
-
-
 echo "All tests passed."

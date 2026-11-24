@@ -12,6 +12,8 @@ typedef struct Allocation Allocation;
 typedef struct {
     Allocation *allocations;
     int error;
+    unsigned lambda_depth;
+    bool extensions;
     size_t line, column;
     char message[256];
 } Context;
@@ -63,7 +65,28 @@ typedef enum {
     T_GT,
     T_GE,
     T_EQ,
-    T_NE
+    T_NE,
+    T_TYPE_BOOL,
+    T_TRUE,
+    T_FALSE,
+    T_NOT,
+    T_AND,
+    T_OR,
+    T_FOR,
+    T_ARROW,
+    T_FAT_ARROW,
+    T_LBRACKET,
+    T_RBRACKET,
+    T_PIPE,
+    T_CONCAT,
+    T_CASE,
+    T_CLASS,
+    T_TYPE,
+    T_MATCH,
+    T_EXTENSION,
+    T_LIST,
+    T_WILDCARD,
+    T_INTERPOLATED
 } TokenKind;
 
 typedef struct {
@@ -80,6 +103,10 @@ typedef struct {
 
 bool scan(Context *ctx, const char *source, size_t length, Tokens *out);
 void tokens_destroy(Tokens *tokens);
+bool scan_fragment(Context *ctx, const char *source, size_t length, size_t line,
+                   size_t column, Tokens *out);
+size_t interpolation_expression_end(Context *ctx, const char *source,
+                                    size_t length, size_t line, size_t column);
 const char *token_name(TokenKind kind);
 void tokens_print(const Tokens *tokens, FILE *out);
 
@@ -109,7 +136,28 @@ typedef enum {
     N_NAME,
     N_UNARY,
     N_BINARY,
-    N_CALL
+    N_CALL,
+    N_BOOLEAN,
+    N_MEMBER,
+    N_APPLY,
+    N_ARGUMENTS,
+    N_PARAMETERS,
+    N_FOR,
+    N_GENERATOR,
+    N_GUARD,
+    N_RANGE,
+    N_LAMBDA,
+    N_TYPE_NAME,
+    N_TYPE_UNION,
+    N_TYPE_FUNCTION,
+    N_TYPE_LIST,
+    N_TYPE_ALIAS,
+    N_CASE_CLASS,
+    N_MATCH,
+    N_CASE,
+    N_PATTERN,
+    N_EXTENSION,
+    N_INTERPOLATION
 } NodeKind;
 
 typedef struct Node Node;
@@ -127,6 +175,7 @@ struct Node {
     NodeList *children, *last;
     size_t variable_id;
     Node *declaration;
+    Node *annotation;
 };
 
 Node *node_new(Context *ctx, NodeKind kind, Token token);
@@ -146,6 +195,8 @@ bool accept(Parser *p, TokenKind kind);
 bool expect(Parser *p, TokenKind kind);
 Node *parse_program(Context *ctx, const Tokens *tokens);
 
+Node *parse_extended_program(Context *ctx, const Tokens *tokens);
+Node *parse_extended_expression(Parser *p);
 Node *parse_expression(Parser *p);
 Node *parse_value(Parser *p);
 Node *parse_term(Parser *p);

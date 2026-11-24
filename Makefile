@@ -72,7 +72,7 @@ build-check: check build
 # Testing
 test: build
 	@echo "Running compiler test suite"
-	@./tests/run_tests
+	@bash ./tests/run_tests "./$(TARGET)"
 
 # Run target with sample input
 run: $(TARGET)

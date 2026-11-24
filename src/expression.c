@@ -116,7 +116,25 @@ static bool reduce(Parser *p, ExprStack *s) {
     return true;
 }
 
+static bool expression_end(TokenKind kind) {
+    switch (kind) {
+        case T_EOF:
+        case T_NEWLINE:
+        case T_DEDENT:
+        case T_SEMI:
+        case T_COMMA:
+        case T_RPAREN:
+        case T_THEN:
+        case T_DO:
+            return true;
+        default:
+            return false;
+    }
+}
+
 Node *parse_expression(Parser *p) {
+    if (p->ctx->extensions)
+        return parse_extended_expression(p);
     ExprStack s = {0};
     bool operand = true;
     size_t groups = 0;
@@ -142,6 +160,11 @@ Node *parse_expression(Parser *p) {
             continue;
         }
         int incoming = category(t.kind);
+        if (incoming == C_END && !expression_end(t.kind)) {
+            fail(p->ctx, 2, t.line, t.column,
+                 "expected a binary operator or end of expression");
+            return NULL;
+        }
         if (incoming == C_END && t.kind != T_RPAREN && groups) {
             fail(p->ctx, 2, t.line, t.column, "expected closing parenthesis");
             return NULL;
@@ -182,6 +205,8 @@ Node *parse_expression(Parser *p) {
 }
 
 Node *parse_value(Parser *p) {
+    if (p->ctx->extensions)
+        return parse_extended_expression(p);
     if (peek(p)->kind != T_ID || p->tokens->data[p->pos + 1].kind != T_LPAREN)
         return parse_expression(p);
     Token name = *take(p);

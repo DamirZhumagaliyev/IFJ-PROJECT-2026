@@ -11,6 +11,7 @@ Token *take(Parser *p) {
       ++p->pos;
     return t;
 }
+
 bool accept(Parser *p, TokenKind kind) {
     if (p->ctx->error || peek(p)->kind != kind)
         return false;
@@ -43,6 +44,9 @@ static Type parse_type(Parser *p) {
     case T_TYPE_UNIT:
         type = TYPE_UNIT;
         break;
+    case T_ID:
+        fail(p->ctx, 3, peek(p)->line, peek(p)->column, "undefined type");
+        return TYPE_UNKNOWN;
     default:
         fail(p->ctx, 2, peek(p)->line, peek(p)->column,
             "expected Int, Double, String or Unit");
@@ -230,6 +234,8 @@ static Node *parse_function(Parser *p) {
 }
 
 Node *parse_program(Context *ctx, const Tokens *tokens) {
+    if (ctx->extensions)
+        return parse_extended_program(ctx, tokens);
     if (ctx->error || !tokens->count)
         return NULL;
     Parser p = {ctx, tokens, 0, 0};
