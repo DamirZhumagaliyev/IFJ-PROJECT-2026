@@ -1,0 +1,17 @@
+builtin_missing_arg	5
+builtin_extra_arg	5
+builtin_wrong_type	5
+conversion_wrong_type	5
+invalid_logical	6
+undefined_function	3
+empty_list_omitted	5
+parameterless_parens	5
+missing_group	5
+extra_group	5
+wrong_group_arity	5
+duplicate_group_parameter	4
+method_list_omitted	5
+method_parameterless_parens	5
+immutable_assignment	7
+mixed_recursive_annotations	6
+inferred_recursion	6
